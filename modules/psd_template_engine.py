@@ -1,18 +1,23 @@
 import json
-from pathlib import Path
+
+from modules.app_paths import resource_path
 
 
-CONFIG_PATH = Path(__file__).resolve().parent.parent / 'templates' / 'psd' / 'template_config.json'
+CONFIG_PATH = resource_path('templates', 'psd', 'template_config.json')
 
 
 def load_template_config():
-    with open(CONFIG_PATH, 'r', encoding='utf-8') as file:
-        return json.load(file)
+    try:
+        with open(CONFIG_PATH, 'r', encoding='utf-8') as file:
+            data = json.load(file)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def get_template(template_name: str):
-    config = load_template_config()
-    return config.get(template_name, {})
+    template = load_template_config().get(template_name, {})
+    return template if isinstance(template, dict) else {}
 
 
 def build_layer_payload(product: dict, bullets=None):

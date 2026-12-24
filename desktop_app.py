@@ -34,7 +34,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle('AI Ecommerce Center V10.2')
         self.resize(1260, 960)
-        self.latest_markdown = ''
+        self._listing_context = None
 
         root = QWidget()
         main_layout = QVBoxLayout(root)
@@ -149,7 +149,41 @@ class MainWindow(QMainWindow):
         self.output.setPlaceholderText('Generated Amazon / TEMU / TikTok / A+ content will appear here...')
         main_layout.addWidget(self.output)
 
+        # Keep operational messages separate from the editable listing. Search,
+        # save and export feedback must never replace or masquerade as copy.
+        self.status_output = QTextEdit()
+        self.status_output.setReadOnly(True)
+        self.status_output.setPlaceholderText('Product / export status')
+        self.status_output.setMaximumHeight(110)
+        main_layout.addWidget(self.status_output)
+
         self.setCentralWidget(root)
+
+        for field in self._product_text_fields():
+            getattr(self, field).textChanged.connect(self._invalidate_listing)
+        self.platform.currentTextChanged.connect(self._invalidate_listing)
+        self.generate_mode.currentTextChanged.connect(self._invalidate_listing)
+
+    @staticmethod
+    def _product_text_fields():
+        return (
+            'sku', 'brand', 'model', 'category', 'layout', 'switch',
+            'connection', 'language', 'color', 'battery', 'rgb', 'weight',
+            'dimensions', 'notes',
+        )
+
+    def _current_listing_context(self):
+        # Include all inputs, not just SKU: a corrected spec or another
+        # platform also makes previously generated text stale.
+        return self.collect_product(), self.generate_mode.currentText()
+
+    def _invalidate_listing(self, *_):
+        if self._listing_context != self._current_listing_context():
+            had_listing = self._listing_context is not None or bool(self.output.toPlainText())
+            self._listing_context = None
+            self.output.clear()
+            if had_listing:
+                self.status_output.setPlainText('Product inputs changed. Generate new listing before review.')
 
     def load_product_from_library(self):
         name = self.product_library.currentText()
@@ -162,19 +196,13 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, 'Product Library', f'No data found for {name}.')
             return
 
-        self.brand.setText(product.get('brand', ''))
-        self.model.setText(product.get('model', ''))
-        self.layout.setText(product.get('layout', ''))
-        self.switch.setText(product.get('switch', ''))
-        self.connection.setText(product.get('connection', ''))
-        self.language.setText(product.get('language', ''))
-        self.color.setText(product.get('color', ''))
-        self.battery.setText(product.get('battery', ''))
-        self.rgb.setText(product.get('rgb', ''))
-        self.category.setText('Keyboard' if product.get('layout', '') != 'Mouse' else 'Mouse')
-        self.sku.setText(f"{product.get('brand', '')}-{product.get('model', '')}".replace(' ', '_'))
-
-        self.output.setPlainText(f'Loaded product from library: {name}\n\nYou can adjust SKU, color, platform or language before saving / generating content.')
+        product = dict(product)
+        if not product.get('category'):
+            product['category'] = 'Mouse' if str(product.get('layout', '')).lower() == 'mouse' else 'Keyboard'
+        if not product.get('sku'):
+            product['sku'] = f"{product.get('brand', '')}-{product.get('model', '')}".replace(' ', '_')
+        self.fill_product_form(product)
+        self.status_output.setPlainText(f'Loaded product from library: {name}\n\nYou can adjust SKU, color, platform or language before saving / generating content.')
 
     def collect_product(self) -> dict:
         return {
@@ -196,26 +224,20 @@ class MainWindow(QMainWindow):
         }
 
     def fill_product_form(self, product: dict):
-        self.sku.setText(product.get('sku', ''))
-        self.brand.setText(product.get('brand', ''))
-        self.model.setText(product.get('model', ''))
-        self.category.setText(product.get('category', ''))
-        self.layout.setText(product.get('layout', ''))
-        self.switch.setText(product.get('switch', ''))
-        self.connection.setText(product.get('connection', ''))
-        self.language.setText(product.get('language', ''))
-        self.color.setText(product.get('color', ''))
-        self.battery.setText(product.get('battery', ''))
-        self.rgb.setText(product.get('rgb', ''))
-        self.weight.setText(product.get('weight', ''))
-        self.dimensions.setText(product.get('dimensions', ''))
-        self.notes.setText(product.get('notes', ''))
+        # Missing values belong to the newly loaded product too; clear
+        # them instead of retaining a different product's weight or notes.
+        for field in self._product_text_fields():
+            value = product.get(field)
+            getattr(self, field).setText('' if value is None else str(value))
+        platform_index = self.platform.findText(str(product.get('platform') or ''))
+        if platform_index >= 0:
+            self.platform.setCurrentIndex(platform_index)
 
     def save_product_to_db(self):
         try:
             sku = upsert_product(self.collect_product())
             QMessageBox.information(self, 'Product Saved', f'Product saved to database:\n{sku}')
-            self.output.setPlainText(f'Product saved to database: {sku}')
+            self.status_output.setPlainText(f'Product saved to database: {sku}')
         except Exception as error:
             QMessageBox.critical(self, 'Save Failed', str(error))
 
@@ -229,18 +251,18 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, 'Not Found', f'No product found for SKU: {sku}')
             return
         self.fill_product_form(product)
-        self.output.setPlainText(f'Loaded product from database:\n{sku}')
+        self.status_output.setPlainText(f'Loaded product from database:\n{sku}')
 
     def search_product_db(self):
         keyword = self.model.text().strip() or self.sku.text().strip() or self.brand.text().strip()
         products = search_products(keyword)
         if not products:
-            self.output.setPlainText(f'No products found for keyword: {keyword}')
+            self.status_output.setPlainText(f'No products found for keyword: {keyword}')
             return
         lines = [f"Found {len(products)} product(s) for keyword: {keyword}", '']
         for product in products[:50]:
             lines.append(f"SKU: {product.get('sku', '')} | {product.get('brand', '')} {product.get('model', '')} | {product.get('color', '')}")
-        self.output.setPlainText('\n'.join(lines))
+        self.status_output.setPlainText('\n'.join(lines))
 
     def create_product_import_template_ui(self):
         path, _ = QFileDialog.getSaveFileName(
@@ -269,36 +291,44 @@ class MainWindow(QMainWindow):
         try:
             imported = import_products_from_excel(input_file)
             QMessageBox.information(self, 'Import Complete', f'Imported / updated {len(imported)} product(s).')
-            self.output.setPlainText('Imported products:\n\n' + '\n'.join(imported[:200]))
+            self.status_output.setPlainText('Imported products:\n\n' + '\n'.join(imported[:200]))
         except Exception as error:
             QMessageBox.critical(self, 'Import Failed', str(error))
 
     def generate(self):
-        product = self.collect_product()
-        mode = self.generate_mode.currentText()
-
+        product, mode = self._current_listing_context()
         try:
             if mode.startswith('OpenAI'):
                 if generate_ai_markdown is None:
                     raise RuntimeError('OpenAI module is not available. Please check modules/openai_generator.py.')
-                self.latest_markdown = generate_ai_markdown(product)
+                markdown = generate_ai_markdown(product)
             else:
-                self.latest_markdown = generate_markdown(product)
-
-            self.output.setPlainText(self.latest_markdown)
+                markdown = generate_markdown(product)
         except Exception as error:
             QMessageBox.warning(
                 self,
                 'Generate Failed',
                 f'{error}\n\nThe app will use Local Template mode instead.'
             )
-            self.latest_markdown = generate_markdown(product)
-            self.output.setPlainText(self.latest_markdown)
+            markdown = generate_markdown(product)
+
+        # Do not associate output with a form that changed during generation.
+        if (product, mode) != self._current_listing_context():
+            self._invalidate_listing()
+            raise RuntimeError('Product changed during generation. Generate again.')
+        self._listing_context = (product, mode)
+        self.output.setPlainText(markdown)
+        self.status_output.setPlainText(f'Listing generated for: {product["sku"] or product["model"]}')
+
+    def _listing_for_export(self):
+        if self._listing_context != self._current_listing_context():
+            self.generate()
+        markdown = self.output.toPlainText()
+        if not markdown.strip():
+            raise ValueError('Listing is empty. Generate or edit the listing before exporting.')
+        return markdown
 
     def export_markdown(self):
-        if not self.latest_markdown:
-            self.generate()
-
         default_name = f"AI_Ecommerce_Output_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
         path, _ = QFileDialog.getSaveFileName(
             self,
@@ -306,28 +336,32 @@ class MainWindow(QMainWindow):
             default_name,
             'Markdown Files (*.md);;Text Files (*.txt)'
         )
-
         if not path:
             return
 
-        with open(path, 'w', encoding='utf-8') as file:
-            file.write(self.latest_markdown)
+        try:
+            markdown = self._listing_for_export()
+            with open(path, 'w', encoding='utf-8') as file:
+                file.write(markdown)
+        except Exception as error:
+            QMessageBox.critical(self, 'Export Failed', str(error))
+            return
 
         QMessageBox.information(self, 'Export Success', f'File saved:\n{os.path.abspath(path)}')
+        self.status_output.setPlainText(f'Markdown exported: {path}')
 
     def export_material_package_ui(self):
-        product = self.collect_product()
         root_dir = QFileDialog.getExistingDirectory(self, 'Select Material Package Output Folder')
         if not root_dir:
             return
 
         try:
-            if not self.latest_markdown:
-                self.generate()
-            output_dir = export_material_package(product, root_dir)
+            markdown = self._listing_for_export()
+            product = self.collect_product()
+            output_dir = export_material_package(product, root_dir, markdown=markdown)
             upsert_product(product)
             QMessageBox.information(self, 'Material Package Exported', f'Material package saved:\n{os.path.abspath(output_dir)}')
-            self.output.setPlainText(
+            self.status_output.setPlainText(
                 f'Material package exported successfully.\n\nFolder:\n{output_dir}\n\nFiles:\n- listing.md\n- image_prompts.txt\n- assets.json\n\nProduct also saved to database.'
             )
         except Exception as error:
@@ -373,13 +407,14 @@ class MainWindow(QMainWindow):
         try:
             process_excel(input_file, output_file)
             QMessageBox.information(self, 'Batch Complete', f'Batch output saved:\n{os.path.abspath(output_file)}')
-            self.output.setPlainText(f'Batch generation completed.\n\nInput:\n{input_file}\n\nOutput:\n{output_file}')
+            self.status_output.setPlainText(f'Batch generation completed.\n\nInput:\n{input_file}\n\nOutput:\n{output_file}')
         except Exception as error:
             QMessageBox.critical(self, 'Batch Generate Failed', str(error))
 
     def clear_output(self):
         self.output.clear()
-        self.latest_markdown = ''
+        self._listing_context = None
+        self.status_output.clear()
 
 
 if __name__ == '__main__':
