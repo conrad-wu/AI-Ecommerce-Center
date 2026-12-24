@@ -13,6 +13,7 @@ AI Ecommerce Center 是一个面向跨境电商运营的桌面素材生成工具
 - 从 Excel（`.xlsx` / `.xls`）导入产品到数据库；Excel 必须包含 `brand` 和 `model` 列，空行会被跳过
 - 批量读取 Excel 并导出 Listing Excel；批量表同样必须包含 `brand` 和 `model` 列
 - 导出 Markdown，或一键生成包含 `listing.md`、`image_prompts.txt`、`assets.json` 的素材包
+- 切换产品、修改产品参数、平台或生成模式时，旧文案自动失效。Markdown 与素材包都使用当前有效的文案；同一产品的手动编辑不会被保存、搜索或导出提示覆盖。
 - 素材包使用型号/SKU 命名；同名素材包不会被覆盖，而是自动追加 `_2`、`_3` 等后缀
 
 ## 适用场景
@@ -81,7 +82,7 @@ dist\AI Ecommerce Center.exe
 
 ## 测试
 
-核心逻辑使用 Python 标准库 `unittest`，不需要启动 GUI，也不会调用 OpenAI：
+使用 Python 标准库 `unittest`。核心测试不需要 GUI；桌面回归测试使用 PySide6 offscreen 模式和临时数据库，不需要显示器、不调用 OpenAI（模拟 AI 结果）：
 
 ```bash
 python -m unittest discover -s tests -v
@@ -112,5 +113,6 @@ AI-Ecommerce-Center/
 │   ├── sample_product.json
 │   └── psd/
 └── tests/
-    └── test_core.py
+    ├── test_core.py
+    └── test_desktop.py
 ```
