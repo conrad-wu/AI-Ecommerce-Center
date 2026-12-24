@@ -310,8 +310,12 @@ class MainWindow(QMainWindow):
         if not path:
             return
 
-        with open(path, 'w', encoding='utf-8') as file:
-            file.write(self.latest_markdown)
+        try:
+            with open(path, 'w', encoding='utf-8') as file:
+                file.write(self.latest_markdown)
+        except OSError as error:
+            QMessageBox.critical(self, 'Export Failed', str(error))
+            return
 
         QMessageBox.information(self, 'Export Success', f'File saved:\n{os.path.abspath(path)}')
 
@@ -324,7 +328,22 @@ class MainWindow(QMainWindow):
         try:
             if not self.latest_markdown:
                 self.generate()
-            output_dir = export_material_package(product, root_dir)
+            # Export exactly what the user currently sees (including an
+            # AI-generated result or manual edits), not a regenerated
+            # local-template version. Status/search messages that replaced
+            # the generated text in the output box are not listing copy.
+            current_output = self.output.toPlainText().strip()
+            status_prefixes = (
+                'Product saved', 'Loaded product', 'Found ', 'No products',
+                'Imported products', 'Material package exported',
+                'Batch generation completed',
+            )
+            markdown = (
+                self.latest_markdown
+                if not current_output or current_output.startswith(status_prefixes)
+                else current_output
+            )
+            output_dir = export_material_package(product, root_dir, markdown=markdown)
             upsert_product(product)
             QMessageBox.information(self, 'Material Package Exported', f'Material package saved:\n{os.path.abspath(output_dir)}')
             self.output.setPlainText(
